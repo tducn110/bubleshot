@@ -24,23 +24,20 @@ export interface LeaderboardScreenProps extends LeaderboardData {
   onBack: () => void
 }
 
+import { DEFAULT_SEEDED_LEADERBOARD } from "../integrations/wink/leaderboardStorage"
+
 /**
  * Local presentation data until a Wink leaderboard provider is available.
  * Keeping this as data rather than constructing rows in the renderer makes
  * the future provider replacement a one-file integration change.
  */
-export const DEMO_LEADERBOARD_ENTRIES: readonly LeaderboardEntry[] = [
-  { rank: 1, name: "PLAYER_01", score: 32780, avatar: null },
-  { rank: 2, name: "PLAYER_02", score: 30120, avatar: null },
-  { rank: 3, name: "PLAYER_03", score: 28760, avatar: null },
-  { rank: 4, name: "PLAYER_04", score: 26440, avatar: null },
-  { rank: 5, name: "PLAYER_05", score: 24990, avatar: null },
-  { rank: 6, name: "PLAYER_06", score: 23310, avatar: null },
-  { rank: 7, name: "PLAYER_07", score: 21880, avatar: null },
-  { rank: 8, name: "PLAYER_08", score: 20240, avatar: null },
-  { rank: 9, name: "PLAYER_09", score: 19100, avatar: null },
-  { rank: 10, name: "PLAYER_10", score: 17650, avatar: null },
-]
+export const DEMO_LEADERBOARD_ENTRIES: readonly LeaderboardEntry[] =
+  DEFAULT_SEEDED_LEADERBOARD.map((entry) => ({
+    rank: entry.rank,
+    name: entry.displayName || "Unknown",
+    score: entry.score,
+    avatar: null,
+  }))
 
 export const DEMO_LEADERBOARD_DATA: LeaderboardData = {
   entries: DEMO_LEADERBOARD_ENTRIES,

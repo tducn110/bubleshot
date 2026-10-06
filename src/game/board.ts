@@ -16,6 +16,10 @@ const WORKSPACE_CELLS = WORKSPACE_ROWS * WORKSPACE_STRIDE
 export interface VolleyResolutionOptions {
   /** Grid centres of bomb projectiles that settled in this atomic volley. */
   readonly bombs?: readonly GridPos[]
+  /** Row indices to clear completely (lightning / row blast). */
+  readonly clearRows?: readonly number[]
+  /** Explicit cells to detonate and remove in this atomic volley. */
+  readonly clearCells?: readonly GridPos[]
 }
 
 export class Board {
@@ -306,7 +310,13 @@ export class Board {
       floatingGroups: [],
     })
 
-    if (this.version !== expectedBoardVersion || placements.length === 0)
+    const hasMutations =
+      placements.length > 0 ||
+      (options.bombs?.length ?? 0) > 0 ||
+      (options.clearRows?.length ?? 0) > 0 ||
+      (options.clearCells?.length ?? 0) > 0
+
+    if (this.version !== expectedBoardVersion || !hasMutations)
       return emptyResult()
 
     const reserved = new Set<number>()
@@ -357,6 +367,32 @@ export class Board {
             detonated.push({ id, c, row: target.row, col: target.col })
         }
       }
+
+      for (const row of options.clearRows ?? []) {
+        const cap = this.layout.rowCapacity(row, this.gridParity)
+        for (let col = 0; col < cap; col++) {
+          if (!this.layout.cellValid(row, col, this.gridParity)) continue
+          const encoded = this.encode(row, col)
+          if (this.resolveVisited[encoded] === detonationGeneration) continue
+          this.resolveVisited[encoded] = detonationGeneration
+          const c = this.cell(row, col)
+          const id = this.id(row, col)
+          if (c !== null && id !== null)
+            detonated.push({ id, c, row, col })
+        }
+      }
+
+      for (const cell of options.clearCells ?? []) {
+        if (!this.layout.cellValid(cell.row, cell.col, this.gridParity)) continue
+        const encoded = this.encode(cell.row, cell.col)
+        if (this.resolveVisited[encoded] === detonationGeneration) continue
+        this.resolveVisited[encoded] = detonationGeneration
+        const c = this.cell(cell.row, cell.col)
+        const id = this.id(cell.row, cell.col)
+        if (c !== null && id !== null)
+          detonated.push({ id, c, row: cell.row, col: cell.col })
+      }
+
       for (const bubble of detonated) this.set(bubble.row, bubble.col, null)
 
       const matchGeneration = this.nextResolveGeneration()

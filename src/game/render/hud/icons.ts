@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   AlertTriangle,
   Bomb,
+  Heart,
   Languages,
   Medal,
   Music,
@@ -18,7 +19,7 @@ import {
   Volume2,
   VolumeX,
   type LucideIcon,
-  Waypoints,
+  Zap,
 } from "lucide-react"
 import { Assets, Texture } from "pixi.js"
 
@@ -28,7 +29,25 @@ import { Assets, Texture } from "pixi.js"
  * an SVG data URI once and loaded as a cached texture. No icon geometry is
  * recreated with Pixi Graphics here.
  */
-export type PixiIconName = "arrowLeft" | "alertTriangle" | "bomb" | "languages" | "medal" | "trophy" | "userRound" | "pause" | "play" | "rainbow" | "rotateCcw" | "rows3" | "music" | "volume" | "volumeX" | "vibration" | "waypoints"
+export type PixiIconName =
+  | "arrowLeft"
+  | "alertTriangle"
+  | "bomb"
+  | "heart"
+  | "languages"
+  | "medal"
+  | "trophy"
+  | "userRound"
+  | "pause"
+  | "play"
+  | "rainbow"
+  | "rotateCcw"
+  | "rows3"
+  | "music"
+  | "volume"
+  | "volumeX"
+  | "vibration"
+  | "lightning"
 
 const ICON_SIZE = 64
 
@@ -36,6 +55,7 @@ const ICON_COMPONENTS: Record<PixiIconName, LucideIcon> = {
   arrowLeft: ArrowLeft,
   alertTriangle: AlertTriangle,
   bomb: Bomb,
+  heart: Heart,
   languages: Languages,
   medal: Medal,
   trophy: Trophy,
@@ -49,13 +69,28 @@ const ICON_COMPONENTS: Record<PixiIconName, LucideIcon> = {
   vibration: Vibrate,
   rotateCcw: RotateCcw,
   rows3: Rows3,
-  waypoints: Waypoints,
+  lightning: Zap,
 }
 
 const textureCache = new Map<string, Promise<Texture>>()
 
+function normalizeSvg(svg: string): string {
+  // Lucide/SVGO minifies SVG arc commands (a/A) without whitespace between
+  // the rotation angle and boolean flags (e.g. "00-2.474" or "01.471").
+  // Pixi's parse-svg-path regex treats "00" as a single token, which throws
+  // "malformed path data" and fails texture generation. Ensure boolean flags
+  // are cleanly space-separated.
+  return svg.replace(/d="([^"]+)"/g, (_, path: string) => {
+    const normalized = path.replace(
+      /([aA](?:\s*-?\d*\.?\d+(?:e[-+]?\d+)?){3}\s*)([01])\s*([01])(?=[\s\d.-])/gi,
+      "$1 $2 $3 ",
+    )
+    return `d="${normalized}"`
+  })
+}
+
 function makeSvgDataUri(name: PixiIconName): string {
-  const svg = renderToStaticMarkup(
+  const rawSvg = renderToStaticMarkup(
     createElement(ICON_COMPONENTS[name], {
       color: "#ffffff",
       height: ICON_SIZE,
@@ -64,6 +99,7 @@ function makeSvgDataUri(name: PixiIconName): string {
       width: ICON_SIZE,
     }),
   )
+  const svg = normalizeSvg(rawSvg)
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
 }
 

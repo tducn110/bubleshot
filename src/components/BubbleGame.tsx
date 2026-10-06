@@ -3,6 +3,7 @@ import { Application } from "pixi.js"
 import { BubbleShooterEngine } from "../game/engine"
 import { PixiGame } from "../game/render/core/game"
 import { winkGame } from "../integrations/wink/client"
+import { applyHostLocale } from "../i18n"
 
 export default function BubbleGame() {
   const hostRef = useRef<HTMLDivElement>(null)
@@ -148,16 +149,21 @@ export default function BubbleGame() {
 
     const unbindLifecycle = winkGame.bindLifecycle({
       onPause: () => {
-        engine?.pause()
+        pixiApp?.ticker.stop()
+        game?.settings.setGameplayPaused(true)
       },
       onResume: () => {
-        engine?.resume()
+        pixiApp?.ticker.start()
+        game?.settings.setGameplayPaused(engine?.phase === "PAUSED")
       },
       onMute: () => {
         game?.settings.setParentMuted(true)
       },
       onUnmute: () => {
         game?.settings.setParentMuted(false)
+      },
+      onLocale: (locale) => {
+        applyHostLocale(locale)
       },
     })
 

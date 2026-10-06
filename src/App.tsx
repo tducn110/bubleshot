@@ -4,6 +4,7 @@ import {
   preloadCriticalResources,
   preloadNonCriticalResources,
 } from "./utils/game-loader"
+import { winkGame } from "./integrations/wink/client"
 import {
   completeGameLoading,
   onGameLoadingDismiss,
@@ -17,19 +18,7 @@ export default function App() {
     const criticalPromise = preloadCriticalResources((pct) => {
       setGameLoadingProgress(Math.min(95, pct))
     })
-    const winkPromise = new Promise<void>((resolve) => {
-      if (typeof window === "undefined") return resolve()
-      let attempts = 0
-      const check = () => {
-        if ((window as any).Wink || (window as any).WinkBridge || attempts > 20)
-          resolve()
-        else {
-          attempts++
-          setTimeout(check, 100)
-        }
-      }
-      check()
-    })
+    const winkPromise = winkGame.readyPromise
     const timeoutPromise = new Promise<void>((resolve) =>
       setTimeout(resolve, 2000),
     )

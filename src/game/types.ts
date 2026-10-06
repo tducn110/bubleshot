@@ -26,13 +26,16 @@ export interface Shot {
   settled: boolean
   row: number
   col: number
+  lastTrailX?: number
+  lastTrailY?: number
   /** Optional so existing test fixtures remain valid while pooled shots reset it. */
   power?: ShotPower | null
+  targetRow?: number
 }
 
 export type ShotMode = 1 | 2 | 3 | 4
-export type PowerUpId = "rows3" | "bomb" | "rainbow" | "waypoints"
-export type ShotPower = "bomb" | "rainbow"
+export type PowerUpId = "rows3" | "bomb" | "rainbow" | "lightning"
+export type ShotPower = "bomb" | "rainbow" | "lightning"
 
 export interface PowerUpStatus {
   id: PowerUpId
@@ -155,6 +158,17 @@ export interface Popup {
   color: string
 }
 
+export interface Shockwave {
+  x: number
+  y: number
+  radius: number
+  maxRadius: number
+  life: number
+  maxLife: number
+  color: string
+  alpha: number
+}
+
 export interface GameView {
   readonly layout: Layout
   readonly board: Board
@@ -181,4 +195,6 @@ export interface GameView {
   readonly rowRemaining: number
   /** Pressure cadence (completed shots per row) for the current stage. */
   readonly rowEvery: number
+  readonly reviveUsed: boolean
+  readonly scoreDoubled: boolean
 }

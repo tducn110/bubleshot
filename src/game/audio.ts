@@ -11,7 +11,7 @@ class SoundSystem {
   private sfxEnabled = true
   private bgmEnabled = true
   private parentMuted = false
-  private bgmTimer: number | null = null
+  private bgmAudio: HTMLAudioElement | null = null
   private unlocked = false
 
   constructor() {
@@ -35,9 +35,13 @@ class SoundSystem {
           if (this.ctx && this.ctx.state === "running") {
             this.ctx.suspend().catch(() => {})
           }
+          this.bgmAudio?.pause()
         } else {
           if (this.unlocked && this.ctx && this.ctx.state === "suspended") {
             this.ctx.resume().catch(() => {})
+          }
+          if (this.unlocked && this.bgmEnabled && !this.parentMuted) {
+            this.startBgm()
           }
         }
       })
@@ -77,6 +81,10 @@ class SoundSystem {
   }
 
   private updateGainLevels() {
+    if (this.bgmAudio) {
+      this.bgmAudio.muted = !this.bgmEnabled || this.parentMuted
+      this.bgmAudio.volume = 0.2
+    }
     if (!this.ctx) return
     const now = this.ctx.currentTime
     if (this.masterGain) {
@@ -388,60 +396,164 @@ class SoundSystem {
     })
   }
 
-  /** Procedural pleasant ambient background chord progression */
-  startBgm() {
-    if (!this.bgmEnabled || this.parentMuted || this.bgmTimer) return
+  /** Authentic powerful arcade bomb explosion sound with deep sub-bass thump and crunchy resonant blast wave. */
+  playBomb() {
+    if (!this.canPlaySfx()) return
     const ctx = this.ensureContext()
     if (!ctx) return
 
-    // Warm ambient chords: Fmaj7 -> G -> Em -> Am
-    const chords = [
-      [174.61, 220.0, 261.63, 329.63], // Fmaj7
-      [196.0, 246.94, 293.66, 392.0], // G
-      [164.81, 196.0, 246.94, 329.63], // Em
-      [220.0, 261.63, 329.63, 440.0], // Am
-    ]
-    let chordIdx = 0
+    const now = ctx.currentTime
+    const dest = this.getSfxDestination(ctx)
 
-    const playChordStep = () => {
-      if (!this.bgmEnabled || this.parentMuted) return
-      const currentCtx = this.ensureContext()
-      if (!currentCtx || currentCtx.state !== "running") return
+    // 1. Deep Sub-Bass Thump (subwoofer punch 85Hz -> 28Hz)
+    const subOsc = ctx.createOscillator()
+    const subGain = ctx.createGain()
+    subOsc.type = "sine"
+    subOsc.frequency.setValueAtTime(85, now)
+    subOsc.frequency.exponentialRampToValueAtTime(28, now + 0.4)
+    subGain.gain.setValueAtTime(0.55, now)
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.45)
+    subOsc.connect(subGain)
+    subGain.connect(dest)
+    subOsc.start(now)
+    subOsc.stop(now + 0.46)
 
-      const chord = chords[chordIdx % chords.length]
-      chordIdx++
-      const now = currentCtx.currentTime
-      const stepDuration = 3.2
+    // 2. Mid Impact Body (sharp distorted crack 240Hz -> 45Hz)
+    const midOsc = ctx.createOscillator()
+    const midGain = ctx.createGain()
+    midOsc.type = "sawtooth"
+    midOsc.frequency.setValueAtTime(240, now)
+    midOsc.frequency.exponentialRampToValueAtTime(45, now + 0.25)
+    midGain.gain.setValueAtTime(0.35, now)
+    midGain.gain.exponentialRampToValueAtTime(0.001, now + 0.3)
+    midOsc.connect(midGain)
+    midGain.connect(dest)
+    midOsc.start(now)
+    midOsc.stop(now + 0.32)
 
-      chord.forEach((freq) => {
-        const osc = currentCtx.createOscillator()
-        const gain = currentCtx.createGain()
+    // 3. Concussive White Noise Blast (air shockwave & rumble)
+    try {
+      const bufferSize = Math.floor(ctx.sampleRate * 0.45)
+      const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate)
+      const output = noiseBuffer.getChannelData(0)
+      for (let i = 0; i < bufferSize; i++) {
+        output[i] = Math.random() * 2 - 1
+      }
 
-        osc.type = "sine"
-        osc.frequency.setValueAtTime(freq, now)
+      const whiteNoise = ctx.createBufferSource()
+      whiteNoise.buffer = noiseBuffer
 
-        // Soft pad envelope
-        gain.gain.setValueAtTime(0.001, now)
-        gain.gain.linearRampToValueAtTime(0.018, now + 0.8)
-        gain.gain.linearRampToValueAtTime(0.015, now + 2.2)
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + stepDuration)
+      const filter = ctx.createBiquadFilter()
+      filter.type = "lowpass"
+      filter.frequency.setValueAtTime(1800, now)
+      filter.frequency.exponentialRampToValueAtTime(140, now + 0.42)
+      filter.Q.setValueAtTime(4.0, now)
 
-        osc.connect(gain)
-        gain.connect(this.getBgmDestination(currentCtx))
+      const noiseGain = ctx.createGain()
+      noiseGain.gain.setValueAtTime(0.48, now)
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.45)
 
-        osc.start(now)
-        osc.stop(now + stepDuration + 0.1)
+      whiteNoise.connect(filter)
+      filter.connect(noiseGain)
+      noiseGain.connect(dest)
+
+      whiteNoise.start(now)
+      whiteNoise.stop(now + 0.46)
+    } catch {
+      // Audio buffer creation fallback
+    }
+  }
+
+  playLightning() {
+    if (!this.canPlaySfx()) return
+    const ctx = this.ensureContext()
+    if (!ctx) return
+
+    const now = ctx.currentTime
+    const dest = this.getSfxDestination(ctx)
+
+    // 1. High-voltage electric arc chirp (1400Hz -> 160Hz)
+    const arcOsc = ctx.createOscillator()
+    const arcGain = ctx.createGain()
+    arcOsc.type = "sawtooth"
+    arcOsc.frequency.setValueAtTime(1400, now)
+    arcOsc.frequency.exponentialRampToValueAtTime(160, now + 0.22)
+    arcGain.gain.setValueAtTime(0.42, now)
+    arcGain.gain.exponentialRampToValueAtTime(0.001, now + 0.28)
+    arcOsc.connect(arcGain)
+    arcGain.connect(dest)
+    arcOsc.start(now)
+    arcOsc.stop(now + 0.3)
+
+    // 2. Sub bass punch (90Hz -> 32Hz)
+    const subOsc = ctx.createOscillator()
+    const subGain = ctx.createGain()
+    subOsc.type = "sine"
+    subOsc.frequency.setValueAtTime(90, now)
+    subOsc.frequency.exponentialRampToValueAtTime(32, now + 0.35)
+    subGain.gain.setValueAtTime(0.5, now)
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.38)
+    subOsc.connect(subGain)
+    subGain.connect(dest)
+    subOsc.start(now)
+    subOsc.stop(now + 0.4)
+
+    // 3. Electric sizzle noise burst
+    try {
+      const bufferSize = Math.floor(ctx.sampleRate * 0.35)
+      const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate)
+      const output = noiseBuffer.getChannelData(0)
+      for (let i = 0; i < bufferSize; i++) {
+        output[i] = Math.random() * 2 - 1
+      }
+      const noise = ctx.createBufferSource()
+      noise.buffer = noiseBuffer
+
+      const filter = ctx.createBiquadFilter()
+      filter.type = "bandpass"
+      filter.frequency.setValueAtTime(2800, now)
+      filter.frequency.exponentialRampToValueAtTime(400, now + 0.32)
+      filter.Q.setValueAtTime(3.5, now)
+
+      const noiseGain = ctx.createGain()
+      noiseGain.gain.setValueAtTime(0.45, now)
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.35)
+
+      noise.connect(filter)
+      filter.connect(noiseGain)
+      noiseGain.connect(dest)
+
+      noise.start(now)
+      noise.stop(now + 0.36)
+    } catch {
+      // Audio buffer creation fallback
+    }
+  }
+
+  /** Relaxing PapaStudio lofi background music */
+  startBgm() {
+    if (!this.bgmEnabled || this.parentMuted) return
+    if (typeof Audio === "undefined") return
+
+    if (!this.bgmAudio) {
+      this.bgmAudio = new Audio("/audio/BGMM_Lofi2.mp3")
+      this.bgmAudio.loop = true
+      this.bgmAudio.preload = "auto"
+      this.bgmAudio.setAttribute("playsinline", "true")
+    }
+    this.bgmAudio.volume = 0.2
+    this.bgmAudio.muted = false
+    const promise = this.bgmAudio.play()
+    if (promise !== undefined) {
+      promise.catch(() => {
+        // Will retry upon next user gesture via unlock()
       })
     }
-
-    playChordStep()
-    this.bgmTimer = window.setInterval(playChordStep, 3000)
   }
 
   stopBgm() {
-    if (this.bgmTimer) {
-      clearInterval(this.bgmTimer)
-      this.bgmTimer = null
+    if (this.bgmAudio) {
+      this.bgmAudio.pause()
     }
   }
 }

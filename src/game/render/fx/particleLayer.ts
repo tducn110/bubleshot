@@ -7,7 +7,7 @@ import {
 import type { Particle, Trail } from "../../types"
 import { DOT_R, type GameTextures } from "../core/textures"
 
-const PARTICLE_CAPACITY = 192
+const PARTICLE_CAPACITY = 320
 const TRAIL_CAPACITY = 28
 
 function makeParticles(count: number, t: GameTextures) {

@@ -88,6 +88,28 @@ describe("Board.resolveVolley", () => {
     board.set(0, 1, null)
     expect(board.getActiveColors()).toEqual([2])
   })
+
+  it("clears an entire row and drops orphan bubbles when clearRows is provided", () => {
+    const board = new Board(new Layout(390, 844))
+    board.set(0, 0, 1)
+    board.set(1, 0, 2)
+    board.set(1, 1, 3)
+    board.set(2, 0, 4)
+
+    const before = board.version
+    const result = board.resolveVolley(10, before, [], {
+      clearRows: [1],
+    })
+
+    expect(result.detonated).toHaveLength(2)
+    expect(result.floatingGroups).toHaveLength(1)
+    expect(result.floatingGroups[0].members).toHaveLength(1)
+    expect(board.cell(0, 0)).toBe(1)
+    expect(board.cell(1, 0)).toBeNull()
+    expect(board.cell(1, 1)).toBeNull()
+    expect(board.cell(2, 0)).toBeNull()
+    expect(board.version).toBe(before + 1)
+  })
 })
 
 describe("BubbleShooterEngine lifecycle and volley transaction", () => {
@@ -108,8 +130,7 @@ describe("BubbleShooterEngine lifecycle and volley transaction", () => {
     const engine = new BubbleShooterEngine(fakeCanvas())
     engine.board.rows.length = 0
     engine.board.ids.length = 0
-    engine.board.version++
-    engine.combo = 6
+    engine.activatePowerUp("rows3")
     engine.cur = 2
     const version = engine.board.version
     const shoot = engine as unknown as { doShoot: () => void }
@@ -342,6 +363,77 @@ describe("BubbleShooterEngine lifecycle and volley transaction", () => {
     expect(swapped).toBe(true)
     expect(engine.cur).toBe(originalNxt)
     expect(engine.nxt).toBe(originalCur)
+
+    engine.destroy()
+  })
+
+  it("fires only 1 ball on normal shots even with high combo or fever, and 3 balls only on rows3 power-up", () => {
+    const engine = new BubbleShooterEngine(fakeCanvas())
+    const shoot = engine as unknown as { doShoot: () => void }
+
+    // Test with high combo and fever
+    engine.combo = 10
+    engine.feverActive = true
+    expect(engine.shotMode).toBe(1)
+    shoot.doShoot()
+    expect(engine.shots).toHaveLength(1)
+
+    // Reset shots and test with rows3 power-up
+    engine.phase = "READY"
+    engine.activatePowerUp("rows3")
+    expect(engine.shotMode).toBe(3)
+    shoot.doShoot()
+    expect(engine.shots).toHaveLength(3)
+
+    engine.destroy()
+  })
+
+  it("revives the player once by exploding danger bubbles and locks second revive", () => {
+    const engine = new BubbleShooterEngine(fakeCanvas())
+    const checkEnd = engine as unknown as { checkEnd: () => void }
+
+    // Create a defeat condition (bubble touching danger line)
+    engine.board.rows.length = engine.layout.DANGER_ROW + 1
+    engine.board.ids.length = engine.layout.DANGER_ROW + 1
+    engine.board.set(engine.layout.DANGER_ROW, 0, 0)
+    checkEnd.checkEnd()
+    expect(engine.phase).toBe("LOSE")
+    expect(engine.reviveUsed).toBe(false)
+
+    // First revive succeeds and clears the danger bubbles
+    const revived = engine.revive()
+    expect(revived).toBe(true)
+    expect(engine.reviveUsed).toBe(true)
+    expect(engine.phase).toBe("READY")
+    expect(engine.board.cell(engine.layout.DANGER_ROW, 0)).toBeNull()
+
+    // Second defeat triggers LOSE
+    engine.board.set(engine.layout.DANGER_ROW, 0, 0)
+    checkEnd.checkEnd()
+    expect(engine.phase).toBe("LOSE")
+
+    // Second revive is locked
+    const secondRevive = engine.revive()
+    expect(secondRevive).toBe(false)
+    expect(engine.phase).toBe("LOSE")
+
+    engine.destroy()
+  })
+
+  it("doubles the score once on result screen", () => {
+    const engine = new BubbleShooterEngine(fakeCanvas())
+    engine.score = 500
+    expect(engine.scoreDoubled).toBe(false)
+
+    const firstDouble = engine.doubleScore()
+    expect(firstDouble).toBe(true)
+    expect(engine.score).toBe(1000)
+    expect(engine.scoreDoubled).toBe(true)
+
+    // Second attempt is blocked
+    const secondDouble = engine.doubleScore()
+    expect(secondDouble).toBe(false)
+    expect(engine.score).toBe(1000)
 
     engine.destroy()
   })

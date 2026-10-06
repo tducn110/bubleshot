@@ -16,23 +16,25 @@ import { LeaderboardOverlay } from "./leaderboardOverlay"
 import { PauseOverlay } from "./pauseOverlay"
 import { GAME_FONT_STACK } from "../core/typography"
 import i18n from "../../../i18n"
+import { LEADERBOARD_PALETTE } from "../core/colors"
 
 function card(
-  t: GameTextures,
+  _t: GameTextures,
   w: number,
   h: number,
-  red: boolean,
-): NineSliceSprite {
-  return new NineSliceSprite({
-    texture: red ? t.cardRed : t.card,
-    leftWidth: 18,
-    rightWidth: 18,
-    topHeight: 18,
-    bottomHeight: 18,
-    width: w,
-    height: h,
-    anchor: 0.5,
-  })
+  _red?: boolean,
+): Container {
+  const root = new Container({ label: "DialogCard" })
+  const fill = new Graphics({ label: "DialogCardFill" })
+  fill
+    .roundRect(-w / 2, -h / 2, w, h, 20)
+    .fill({ color: LEADERBOARD_PALETTE.frame, alpha: 0.98 })
+  const border = new Graphics({ label: "DialogCardBorder" })
+  border
+    .roundRect(-w / 2, -h / 2, w, h, 20)
+    .stroke({ color: LEADERBOARD_PALETTE.border, alpha: 0.9, width: 1.5 })
+  root.addChild(fill, border)
+  return root
 }
 
 function title(text: string, size: number, color: string, y: number): Text {
@@ -43,12 +45,6 @@ function title(text: string, size: number, color: string, y: number): Text {
       fontWeight: "800",
       fontSize: size,
       fill: color,
-      // Pixi's blurred drop shadow can rasterize Vietnamese combining marks
-      // as stray dark pixels above the title. A tight stroke keeps the title
-      // readable without producing artefacts on the loss dialog.
-      stroke: { color: "#061946", width: 1 },
-      // Keep the canvas baseline at Pixi's font default. Combining this with
-      // anchor.y = 0.5 was clipping the lower edge of Vietnamese glyphs.
     },
     anchor: 0.5,
   })
@@ -112,13 +108,14 @@ function button(
     alpha: 0.18,
   })
   top.position.set(0, -h / 4)
+  const isX2 = labelText.startsWith("2X")
   const txt = new Text({
     text: labelText,
     label: "ButtonText",
     style: {
       fontFamily: GAME_FONT_STACK,
       fontWeight: "800",
-      fontSize: 13,
+      fontSize: isX2 ? 15 : 12.5,
       fill: "#FFFFFF",
     },
     anchor: 0.5,
@@ -126,13 +123,13 @@ function button(
   const icon = iconTexture
     ? new Sprite({ texture: iconTexture, anchor: 0.5, label: "ButtonIcon" })
     : null
-  // The button container is positioned by its centre. Keeping the label at
-  // local y=0 prevents it from sinking below the pill's visible surface.
   if (icon) {
     icon.width = 17
     icon.height = 17
-    icon.position.set(-w * 0.24, 0)
-    txt.position.set(w * 0.13, 0)
+    const gap = 6
+    const totalW = icon.width + gap + txt.width
+    icon.position.set(-totalW / 2 + icon.width / 2, 0)
+    txt.position.set(-totalW / 2 + icon.width + gap + txt.width / 2, 0)
     c.addChild(base, top, icon, txt)
   } else {
     txt.position.set(0, 0)
@@ -144,12 +141,10 @@ function button(
   c.cursor = "pointer"
   c.on("pointertap", onTap)
   c.on("pointerover", () => {
-    base.tint = "#FFFFFF"
-    txt.style.fill = "#ffffff"
+    base.alpha = 0.88
   })
   c.on("pointerout", () => {
-    base.tint = color
-    txt.style.fill = "#FFFFFF"
+    base.alpha = 1
   })
   return c
 }
@@ -173,10 +168,13 @@ export class OverlaysLayer {
   private loseScoreLabel: Text = new Text()
   private loseScore: Text = new Text()
   private loseRetryBtn: Container | null = null
+  private loseReviveBtn: Container | null = null
+  private loseX2Btn: Container | null = null
+  private winX2Btn: Container | null = null
   private winDim: Graphics | null = null
   private loseDim: Graphics | null = null
-  private winCard: NineSliceSprite | null = null
-  private loseCard: NineSliceSprite | null = null
+  private winCard: Container | null = null
+  private loseCard: Container | null = null
   private winBox: Container | null = null
   private loseBox: Container | null = null
   private endOverlaysBuilt = false
@@ -245,8 +243,6 @@ export class OverlaysLayer {
   private runTransition(_name: string, action: () => void): void {
     if (this.transitionPending) return
     this.transitionPending = true
-    // Ads are temporarily disabled while the core game flow is being tuned.
-    // Keep the guard so a future ad hook cannot double-trigger the action.
     try {
       action()
     } finally {
@@ -275,99 +271,167 @@ export class OverlaysLayer {
     scrim
       ?.clear()
       .rect(0, 0, width, height)
-      .fill({ color: 0x050c26, alpha: 0.78 })
+      .fill({ color: LEADERBOARD_PALETTE.dark, alpha: 0.52 })
   }
 
   private setButtonText(btn: Container | null, text: string) {
     if (!btn) return
     const txt = btn.getChildByLabel("ButtonText") as Text | null
-    if (txt) txt.text = text
+    if (!txt) return
+    txt.text = text
+    const isX2 = text.startsWith("2X")
+    if (isX2) {
+      txt.style.fontSize = 15
+    }
+    const icon = btn.getChildByLabel("ButtonIcon") as Sprite | null
+    if (icon) {
+      const gap = 6
+      const totalW = icon.width + gap + txt.width
+      icon.position.set(-totalW / 2 + icon.width / 2, 0)
+      txt.position.set(-totalW / 2 + icon.width + gap + txt.width / 2, 0)
+    } else {
+      txt.position.set(0, 0)
+    }
   }
 
   private buildEndOverlays(t: GameTextures) {
     this.win = new Container({ label: "WinOverlay" })
     this.winDim = new Graphics({ label: "WinScrim", eventMode: "none" })
-    this.winCard = card(t, 280, 240, false)
+    this.winCard = card(t, 296, 260, false)
     this.winBox = new Container({ label: "WinDialog" })
-    this.winRank = line("RANK 0 / 3", 12, 800, "rgba(197,235,255,.75)", -40)
-    this.winScore = line("0", 26, 700, "#FFFFFF", 40)
+
+    const winScoreBg = new Graphics({ label: "WinScoreBg" })
+    winScoreBg
+      .roundRect(-124, -58, 248, 70, 12)
+      .fill({ color: 0xf5edfd, alpha: 0.9 })
+      .stroke({ color: LEADERBOARD_PALETTE.border, alpha: 0.45, width: 1 })
+
     this.winTitle = title(
       i18n.t("game.level_clear", "LEVEL CLEAR!"),
-      30,
-      "#FFE04B",
-      -82,
+      24,
+      LEADERBOARD_PALETTE.dark,
+      -92,
     )
+    this.winRank = line("RANK 0 / 3", 11, 800, LEADERBOARD_PALETTE.text, -42)
     this.winScoreLabel = line(
       i18n.t("game.score", "SCORE").toUpperCase(),
-      12,
-      500,
-      "rgba(180,200,255,.72)",
-      10,
+      11,
+      700,
+      LEADERBOARD_PALETTE.muted,
+      -24,
     )
+    this.winScore = line("0", 26, 800, LEADERBOARD_PALETTE.text, 2)
+
     this.winRetryBtn = button(
       t,
-      -40,
-      78,
-      68,
-      36,
+      -86,
+      64,
+      82,
+      40,
       i18n.t("game.retry", "RETRY").toUpperCase(),
-      "#E94560",
+      "#5524bd",
       () => this.runTransition("retry_stage", () => this.engine.retry()),
+    )
+    this.winX2Btn = button(
+      t,
+      0,
+      64,
+      80,
+      40,
+      "2X",
+      "#F59E0B",
+      () => this.runTransition("double_score", () => this.engine.doubleScore()),
     )
     this.winNextBtn = button(
       t,
+      86,
+      64,
+      82,
       40,
-      78,
-      68,
-      36,
       i18n.t("game.next", "NEXT").toUpperCase(),
       "#2DC653",
       () => this.runTransition("next_stage", () => this.engine.nextStage()),
     )
+
     this.winBox.addChild(
+      winScoreBg,
       this.winTitle,
       this.winRank,
       this.winScoreLabel,
       this.winScore,
       this.winRetryBtn,
+      this.winX2Btn,
       this.winNextBtn,
     )
     this.win.addChild(this.winDim, this.winCard, this.winBox)
 
     this.lose = new Container({ label: "LoseOverlay" })
     this.loseDim = new Graphics({ label: "LoseScrim", eventMode: "none" })
-    this.loseCard = card(t, 292, 260, true)
+    this.loseCard = card(t, 296, 260, true)
     this.loseBox = new Container({ label: "LoseDialog" })
-    this.loseScore = line("0", 26, 700, "#FFFFFF", 6)
+
+    const loseScoreBg = new Graphics({ label: "LoseScoreBg" })
+    loseScoreBg
+      .roundRect(-124, -54, 248, 66, 12)
+      .fill({ color: 0xf5edfd, alpha: 0.9 })
+      .stroke({ color: LEADERBOARD_PALETTE.border, alpha: 0.45, width: 1 })
+
     this.loseTitle = title(
       i18n.t("game.you_lose", "YOU LOST!").toUpperCase(),
       22,
-      "#FF4D6D",
-      -88,
+      LEADERBOARD_PALETTE.dark,
+      -92,
     )
     this.loseScoreLabel = line(
       i18n.t("game.score", "SCORE").toUpperCase(),
-      12,
+      11,
       700,
-      "#dff7ff",
-      -35,
+      LEADERBOARD_PALETTE.muted,
+      -36,
     )
+    this.loseScore = line("0", 28, 800, LEADERBOARD_PALETTE.text, -10)
+
     this.loseRetryBtn = button(
       t,
-      0,
-      72,
-      148,
-      40,
+      -66,
+      64,
+      124,
+      42,
       i18n.t("game.play_again", "PLAY AGAIN").toUpperCase(),
-      "#E94560",
+      "#5524bd",
       () => this.runTransition("retry_after_loss", () => this.engine.retry()),
       t.icons.rotateCcw,
     )
+    this.loseReviveBtn = button(
+      t,
+      66,
+      64,
+      124,
+      42,
+      i18n.t("game.revive", "REVIVE").toUpperCase(),
+      "#10b981",
+      () => this.runTransition("revive", () => this.engine.revive()),
+      t.icons.heart,
+    )
+    this.loseX2Btn = button(
+      t,
+      66,
+      64,
+      124,
+      42,
+      "2X",
+      "#F59E0B",
+      () => this.runTransition("double_score", () => this.engine.doubleScore()),
+    )
+
     this.loseBox.addChild(
+      loseScoreBg,
       this.loseTitle,
       this.loseScoreLabel,
       this.loseScore,
       this.loseRetryBtn,
+      this.loseReviveBtn,
+      this.loseX2Btn,
     )
     this.lose.addChild(this.loseDim, this.loseCard, this.loseBox)
     this.win.visible = false
@@ -394,6 +458,17 @@ export class OverlaysLayer {
         this.winNextBtn,
         i18n.t("game.next", "NEXT").toUpperCase(),
       )
+      if (this.winX2Btn) {
+        if (v.scoreDoubled) {
+          this.winX2Btn.alpha = 0.45
+          this.winX2Btn.eventMode = "none"
+          this.setButtonText(this.winX2Btn, "2X ✓")
+        } else {
+          this.winX2Btn.alpha = 1
+          this.winX2Btn.eventMode = "static"
+          this.setButtonText(this.winX2Btn, "2X")
+        }
+      }
       const s = v.score.toLocaleString()
       if (s !== this.lastWinScore) {
         this.winScore.text = s
@@ -412,10 +487,45 @@ export class OverlaysLayer {
         this.loseRetryBtn,
         i18n.t("game.play_again", "PLAY AGAIN").toUpperCase(),
       )
+      this.setButtonText(
+        this.loseReviveBtn,
+        i18n.t("game.revive", "REVIVE").toUpperCase(),
+      )
       const s = v.score.toLocaleString()
       if (s !== this.lastLoseScore) {
         this.loseScore.text = s
         this.lastLoseScore = s
+      }
+
+      if (v.reviveUsed) {
+        if (this.loseReviveBtn) this.loseReviveBtn.visible = false
+        if (this.loseX2Btn) {
+          this.loseX2Btn.visible = true
+          this.loseX2Btn.position.set(66, 64)
+          if (v.scoreDoubled) {
+            this.loseX2Btn.alpha = 0.45
+            this.loseX2Btn.eventMode = "none"
+            this.setButtonText(this.loseX2Btn, "2X ✓")
+          } else {
+            this.loseX2Btn.alpha = 1
+            this.loseX2Btn.eventMode = "static"
+            this.setButtonText(this.loseX2Btn, "2X")
+          }
+        }
+        if (this.loseRetryBtn) {
+          this.loseRetryBtn.visible = true
+          this.loseRetryBtn.position.set(-66, 64)
+        }
+      } else {
+        if (this.loseX2Btn) this.loseX2Btn.visible = false
+        if (this.loseRetryBtn) {
+          this.loseRetryBtn.visible = true
+          this.loseRetryBtn.position.set(-66, 64)
+        }
+        if (this.loseReviveBtn) {
+          this.loseReviveBtn.visible = true
+          this.loseReviveBtn.position.set(66, 64)
+        }
       }
     }
   }

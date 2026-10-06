@@ -1,4 +1,4 @@
-import { Assets, Texture } from "pixi.js"
+import { Assets, Texture, BitmapFont } from "pixi.js"
 import type { Layout } from "../../layout"
 import { loadLucideIconTextures, type PixiIconName } from "../hud/icons"
 
@@ -143,6 +143,19 @@ export class GameTextures {
 
   static async create(): Promise<GameTextures> {
     try {
+      BitmapFont.install({
+        name: "PopupFont",
+        style: {
+          fontFamily: '"Nunito", "Helvetica Neue", Helvetica, Arial, sans-serif',
+          fontSize: 42,
+          fontWeight: "900",
+          fill: "#ffffff",
+          stroke: { color: 0x134872, width: 6, alpha: 0.48 },
+          dropShadow: { color: "#ffffff", blur: 12, distance: 0, alpha: 1 },
+        },
+        chars: [[" ", "~"]],
+      })
+
       const [bubbleBase, background, icons] = await Promise.all([
         Assets.load<Texture>("/bubble.webp"),
         Assets.load<Texture>("/background.webp"),

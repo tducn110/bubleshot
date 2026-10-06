@@ -41,6 +41,23 @@ const syncDocumentLang = (language: string): void => {
     : "en"
 }
 
+export const applyHostLocale = (value?: string | null): void => {
+  const normalized = (value || "").split("-")[0].toLowerCase()
+  if (isSupportedLanguage(normalized)) {
+    void i18n.changeLanguage(normalized)
+    syncDocumentLang(normalized)
+  }
+}
+
+export const selectLanguage = (locale: SupportedLanguage): void => {
+  if (typeof window !== "undefined" && typeof (window as any).Wink?.setLocale === "function") {
+    (window as any).Wink.setLocale(locale)
+  } else {
+    applyHostLocale(locale)
+    persistLanguage(locale)
+  }
+}
+
 const resources = {
   vi: {
     translation: {
@@ -60,6 +77,7 @@ const resources = {
         retry: "LẠI",
         next: "TIẾP",
         play_again: "CHƠI LẠI",
+        revive: "HỒI SINH",
         score: "ĐIỂM",
         rank: "HẠNG",
         stage: "MÀN",
@@ -79,6 +97,19 @@ const resources = {
         haptics: "Rung",
         on: "Bật",
         off: "Tắt",
+      },
+      powerups: {
+        title: "KỸ NĂNG BỔ TRỢ",
+        rows3_title: "Bắn 3 tia",
+        rows3_desc: "Bắn chùm 3 bóng cùng lúc",
+        bomb_title: "Bom nổ",
+        bomb_desc: "Phá hủy bóng xung quanh",
+        rainbow_title: "Cầu vồng",
+        rainbow_desc: "Khớp với mọi màu bóng",
+        lightning_title: "Tia sét",
+        lightning_desc: "Quét sạch cả một hàng bóng",
+        deactivated: "Đã hủy bổ trợ",
+        used: "Đã hết lượt dùng",
       },
     },
   },
@@ -100,6 +131,7 @@ const resources = {
         retry: "RETRY",
         next: "NEXT",
         play_again: "PLAY AGAIN",
+        revive: "REVIVE",
         score: "SCORE",
         rank: "RANK",
         stage: "STAGE",
@@ -119,6 +151,19 @@ const resources = {
         haptics: "Haptics",
         on: "On",
         off: "Off",
+      },
+      powerups: {
+        title: "POWER-UPS",
+        rows3_title: "Triple shot",
+        rows3_desc: "Fires 3 bubbles at once",
+        bomb_title: "Bomb",
+        bomb_desc: "Explodes adjacent bubbles",
+        rainbow_title: "Rainbow",
+        rainbow_desc: "Matches any bubble color",
+        lightning_title: "Lightning",
+        lightning_desc: "Clears an entire row of bubbles",
+        deactivated: "Deactivated",
+        used: "Already used this stage",
       },
     },
   },

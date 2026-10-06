@@ -44,7 +44,7 @@ import type {
 
 const CELL_STRIDE = 9
 const CELL_CAPACITY = 64 * CELL_STRIDE
-const POWER_UP_IDS = ["rows3", "bomb", "rainbow", "waypoints"] as const
+const POWER_UP_IDS = ["rows3", "bomb", "rainbow", "lightning"] as const
 
 export class BubbleShooterEngine {
   readonly layout = new Layout()
@@ -64,6 +64,10 @@ export class BubbleShooterEngine {
   starsEarned = 0
   rowRemaining = 0
   rowEvery = 4
+  reviveUsed = false
+  scoreDoubled = false
+  private defeatPos: { x: number; y: number; row: number; col: number } | null =
+    null
   shots: Shot[] = []
   feverProgress = 0
   feverActive = false
@@ -405,6 +409,119 @@ export class BubbleShooterEngine {
     this.init()
   }
 
+  /** Revives the player by exploding a bomb at the defeat spot to clear danger bubbles. */
+  revive(): boolean {
+    if (this.phase !== "LOSE" || this.reviveUsed) return false
+    this.reviveUsed = true
+
+    const defX = this.defeatPos?.x ?? this.layout.BOARD_CENTER_X
+    const defY = this.defeatPos?.y ?? (this.layout.DANGER_Y - this.layout.R)
+    const { DANGER_Y, R } = this.layout
+
+    // 1. Gather all bubbles that caused defeat or are in the bomb blast radius
+    const bubblesToClear: {
+      row: number
+      col: number
+      x: number
+      y: number
+      c: number
+    }[] = []
+    const clearedCoords = new Set<string>()
+
+    for (let r = 0; r < this.board.rows.length; r++) {
+      for (
+        let col = 0;
+        col < this.layout.rowCapacity(r, this.board.gridParity);
+        col++
+      ) {
+        const c = this.board.cell(r, col)
+        if (c !== null) {
+          const { x, y } = this.layout.gToW(r, col, this.board.gridParity)
+          const distToDefeat = Math.hypot(x - defX, y - defY)
+          // Blast radius around defeat point, or any bubble touching/near danger line
+          if (distToDefeat <= R * 4.2 || y + R >= DANGER_Y - R * 2) {
+            const key = `${r},${col}`
+            if (!clearedCoords.has(key)) {
+              clearedCoords.add(key)
+              bubblesToClear.push({ row: r, col, x, y, c })
+            }
+          }
+        }
+      }
+    }
+
+    // Detonate and pop each cleared bubble
+    for (const b of bubblesToClear) {
+      this.board.set(b.row, b.col, null)
+      this.fx.spawnPop(b.x, b.y, COLORS[b.c] ?? "#FFFFFF")
+    }
+
+    // Massive concussive bomb explosion effect & SFX
+    this.fx.spawnBombExplosion(this.actionId, defX, defY)
+    gameAudio.playBomb()
+
+    // 2. Drop any bubbles that were detached by the bomb
+    const floating = this.board.findFloating()
+    if (floating.length > 0) {
+      const visuals: VisualBubble[] = []
+      for (const cell of floating) {
+        const c = this.board.cell(cell.row, cell.col)
+        if (c !== null) {
+          const id =
+            this.board.id(cell.row, cell.col) ?? (cell.row * 100 + cell.col)
+          const { x, y } = this.layout.gToW(
+            cell.row,
+            cell.col,
+            this.board.gridParity,
+          )
+          visuals.push({ id, c, x, y })
+          this.board.set(cell.row, cell.col, null)
+        }
+      }
+      if (visuals.length > 0) {
+        const center = this.visualCenter(visuals)
+        this.registerCommand(
+          this.fx.queueDrop(
+            this.actionId,
+            1,
+            visuals,
+            center.x,
+            center.y,
+            this.layout.LH + 40,
+            (Math.random() - 0.5) * 1.5,
+            0,
+            0.55,
+            PTS_DROP,
+          ),
+          false,
+        )
+      }
+    }
+
+    // Give some breathing room on row remaining so a pressure row does not spawn immediately
+    this.rowRemaining = Math.max(this.rowRemaining, 2)
+
+    if (!this.currentRound) {
+      this.currentRound = winkGame.startRound()
+    }
+
+    this.rebuildTrajectoryBubbles()
+    this.clearTrajectory()
+    this.phase = "READY"
+    this.calcTraj()
+    return true
+  }
+
+  /** Doubles the player's score on the result screen. */
+  doubleScore(): boolean {
+    if (this.scoreDoubled) return false
+    this.scoreDoubled = true
+    this.score *= 2
+    gameAudio.playPowerUp()
+    winkGame.submitFinalScore({ score: this.score }).catch(() => {})
+    return true
+  }
+
   /** Arms one HUD power-up for the next semantic shot without touching board state. */
   activatePowerUp(id: PowerUpId): boolean {
     if (!this.canShoot) return false
@@ -448,6 +565,9 @@ export class BubbleShooterEngine {
     this.rowRemaining = sp.rowEvery
     this.phase = this.activated ? "READY" : "LOADING"
     while (this.shots.length) this.shotFree.push(this.shots.pop()!)
+    this.reviveUsed = false
+    this.scoreDoubled = false
+    this.defeatPos = null
     this.feverProgress = 0
     this.feverActive = false
     this.feverShots = 0
@@ -485,7 +605,7 @@ export class BubbleShooterEngine {
   }
 
   get shotMode(): ShotMode {
-    return shotCountForCombo(this.combo, this.feverActive)
+    return this.armedPowerUp === "rows3" ? 3 : 1
   }
   get powerUps(): readonly PowerUpStatus[] {
     return this.powerUpStates
@@ -538,12 +658,11 @@ export class BubbleShooterEngine {
       this.currentRound = winkGame.startRound()
     }
     const selectedPower = this.armedPowerUp
-    const count =
-      selectedPower === "rows3"
-        ? Math.max(3, this.shotMode) as ShotMode
-        : this.shotMode
+    const count = this.shotMode
     const projectilePower =
-      selectedPower === "bomb" || selectedPower === "rainbow"
+      selectedPower === "bomb" ||
+      selectedPower === "rainbow" ||
+      selectedPower === "lightning"
         ? selectedPower
         : null
     const center = this.aimAngle
@@ -582,6 +701,7 @@ export class BubbleShooterEngine {
     this.nxt = this.pickNextColor()
     this.moves = Math.max(0, this.moves - 1)
     this.recoilT = 0.12
+    this.rebuildTrajectoryBubbles()
     this.phase = "VOLLEY_FLYING"
     this.clearTrajectory()
     gameAudio.playShoot()
@@ -705,7 +825,7 @@ export class BubbleShooterEngine {
       wallRight: WALL_R - R,
       ceilingY: BOARD_TOP + R,
       collisionRadius: R * 1.95,
-      maxBounces: this.armedPowerUp === "waypoints" ? 4 : 2,
+      maxBounces: 2,
       bubbles: this.trajectoryBubbles,
       bubbleCount: this.trajectoryBubbleCount,
       onSegment: (segment) => this.addTrajectoryDots(segment, R * 1.6),
@@ -721,7 +841,6 @@ export class BubbleShooterEngine {
     const { WALL_L, WALL_R, BOARD_TOP, R } = this.layout
     const sub = 4
     const sdt = dt / sub
-    this.rebuildTrajectoryBubbles()
     let unsettled = 0
     for (let shotIndex = 0; shotIndex < this.shots.length; shotIndex++) {
       const s = this.shots[shotIndex]
@@ -752,9 +871,17 @@ export class BubbleShooterEngine {
           this.fx.spawnWallHit(result.lastWallX, result.lastWallY, COLORS[s.c])
           gameAudio.playBounce()
         }
-        this.fx.addTrail(s.x, s.y, COLORS[s.c])
+
+        const dx = s.x - (s.lastTrailX ?? -999)
+        const dy = s.y - (s.lastTrailY ?? -999)
+        if (dx * dx + dy * dy > 225) { // spawn every 15 logical pixels
+          this.fx.addTrail(s.x, s.y, COLORS[s.c])
+          s.lastTrailX = s.x
+          s.lastTrailY = s.y
+        }
         let snapCell = -1
         if (result.terminal.kind === "ceiling") {
+          if (s.power === "lightning") s.targetRow = 0
           snapCell = this.findSnapCell(s.x, s.y, -1, -1)
           if (snapCell < 0) {
             // A failed snap is a resolution fallback, not a loss condition.
@@ -771,6 +898,9 @@ export class BubbleShooterEngine {
               result.terminal.col,
               s.c,
             )
+          if (s.power === "lightning") {
+            s.targetRow = result.terminal.row
+          }
           snapCell = this.findSnapCell(
             s.x,
             s.y,
@@ -960,12 +1090,28 @@ export class BubbleShooterEngine {
     const bombs = this.shots
       .filter((shot) => shot.power === "bomb")
       .map((shot) => ({ row: shot.row, col: shot.col }))
+    const lightningShots = this.shots.filter(
+      (shot) => shot.power === "lightning",
+    )
+    const clearRows = [
+      ...new Set(
+        lightningShots.map((shot) =>
+          shot.targetRow !== undefined ? shot.targetRow : shot.row,
+        ),
+      ),
+    ]
+    const clearCells = lightningShots
+      .filter(
+        (shot) =>
+          shot.targetRow !== undefined && shot.row !== shot.targetRow,
+      )
+      .map((shot) => ({ row: shot.row, col: shot.col }))
     const token = startDevMeasure("resolve/atomic-volley-commit")
     const result = this.board.resolveVolley(
       this.actionId,
       this.activeBoardVersion,
       placements,
-      { bombs },
+      { bombs, clearRows, clearCells },
     )
     endDevMeasure("resolve/atomic-volley-commit", token)
     while (this.shots.length) this.shotFree.push(this.shots.pop()!)
@@ -1026,22 +1172,45 @@ export class BubbleShooterEngine {
         (this.feverActive ? FEVER_SCORE_MULTIPLIER : 1)
       this.score += pts
       const label =
-        result.matched.length >= 8
-          ? "AMAZING!"
-          : result.matched.length >= 5
-            ? "AWESOME!"
-            : result.detonated.length
-              ? "BOOM!"
-              : ""
+        clearRows.length
+          ? "ZAP!"
+          : result.matched.length >= 8
+            ? "AMAZING!"
+            : result.matched.length >= 5
+              ? "AWESOME!"
+              : result.detonated.length
+                ? "BOOM!"
+                : ""
       if (label)
         this.fx.spawnPopup(
           this.layout.SHOOTER_X,
           this.layout.LH * 0.42,
           label,
           true,
-          result.detonated.length ? "#FF9418" : "#FFE04B",
+          clearRows.length
+            ? "#00E5FF"
+            : result.detonated.length
+              ? "#FF9418"
+              : "#FFE04B",
         )
       this.fx.spawnPopup(center.x, center.y - 24, `+${pts}`, false, "#FFE04B")
+      if (result.detonated.length) {
+        if (clearRows.length) {
+          gameAudio.playLightning()
+          for (const row of clearRows) {
+            const rowY = this.layout.worldY(row)
+            this.fx.spawnLightningBlast(
+              this.actionId,
+              rowY,
+              this.layout.BOARD_LEFT,
+              this.layout.BOARD_RIGHT,
+            )
+          }
+        } else {
+          this.fx.spawnBombExplosion(this.actionId, center.x, center.y)
+          gameAudio.playBomb()
+        }
+      }
       for (const bubble of removedVisuals)
         this.fx.spawnPop(bubble.x, bubble.y, COLORS[bubble.c])
       if (this.combo > 1) this.fx.markCombo(this.combo, center.x, center.y - 70)
@@ -1197,8 +1366,9 @@ export class BubbleShooterEngine {
         col++
       ) {
         if (this.board.cell(r, col) !== null) {
-          const { y } = this.layout.gToW(r, col, this.board.gridParity)
+          const { x, y } = this.layout.gToW(r, col, this.board.gridParity)
           if (y + R >= DANGER_Y) {
+            this.defeatPos = { x, y, row: r, col }
             this.phase = "LOSE"
             gameAudio.playLose()
             if (this.currentRound) {

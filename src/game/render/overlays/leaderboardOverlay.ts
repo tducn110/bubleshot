@@ -25,6 +25,7 @@ import type { GameTextures } from "../core/textures"
 import { GAME_FONT_STACK } from "../core/typography"
 import { LEADERBOARD_PALETTE } from "../core/colors"
 import { winkGame } from "../../../integrations/wink/client"
+import { getStoredLeaderboard } from "../../../integrations/wink/leaderboardStorage"
 import i18n from "../../../i18n"
 
 const C = {
@@ -404,10 +405,30 @@ export class LeaderboardOverlay {
   open() {
     this.openState = true
     this.root.visible = true
+    const local = getStoredLeaderboard()
+    if (local?.entries && local.entries.length > 0) {
+      const playerName =
+        winkGame.displayName ||
+        (local.me?.displayName ?? i18n.t("leaderboard.you", "BẠN"))
+      this.setData({
+        entries: local.entries.map((e) => ({
+          rank: e.rank,
+          name: e.displayName || i18n.t("leaderboard.anonymous", "ẨN DANH"),
+          score: e.score,
+          avatar: null,
+        })),
+        currentPlayer: {
+          name: playerName,
+          score: local.me?.score ?? this.data.currentPlayer?.score ?? 0,
+          rank: local.me?.rank ?? this.data.currentPlayer?.rank ?? null,
+          avatar: null,
+        },
+      })
+    }
     winkGame
       .refreshLeaderboard()
       .then((res) => {
-        if (res?.entries) {
+        if (res?.entries && res.entries.length > 0) {
           const playerName =
             winkGame.displayName ||
             (res.me?.displayName ?? i18n.t("leaderboard.you", "BẠN"))

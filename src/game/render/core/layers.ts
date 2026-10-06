@@ -3,6 +3,7 @@ import {
   Container,
   Graphics,
   Sprite,
+  BitmapText,
   Text,
   type TextStyleOptions,
 } from "pixi.js"
@@ -29,6 +30,7 @@ import {
 } from "./textures"
 import { GAME_FONT_STACK } from "./typography"
 import { LEADERBOARD_PALETTE } from "./colors"
+import i18n from "../../../i18n"
 
 const DEBUG_LAYOUT =
   import.meta.env.DEV &&
@@ -41,17 +43,7 @@ interface BoardShiftMotion {
   ty: number
 }
 
-function popupStyle(big: boolean, color: string): TextStyleOptions {
-  return {
-    fontFamily: GAME_FONT_STACK,
-    fontWeight: "900",
-    fontSize: big ? 34 : 20,
-    fill: color,
-    stroke: { color: 0x134872, width: big ? 5 : 3, alpha: 0.48 },
-    dropShadow: { color, blur: 12, distance: 0, alpha: 1 },
-    textBaseline: "middle",
-  }
-}
+
 
 class CannonContainer extends Container {
   private readonly shadow = new Graphics()
@@ -177,7 +169,7 @@ export class SceneLayers {
   private dangerPulse = 0
   private currentFx: GameView["fx"] | null = null
   private currentFever = false
-  private readonly powerUps = ["rows3", "bomb", "rainbow", "waypoints"] as const
+  private readonly powerUps = ["rows3", "bomb", "rainbow", "lightning"] as const
   private readonly powerUpButtons: Array<{
     root: Container
     bg: Graphics
@@ -197,11 +189,11 @@ export class SceneLayers {
   private dotPool = new SpritePool(this.shotLayer)
   private animations: GameplayAnimations
   private particleLayer: GameplayParticleLayer
-  private popupTexts: Text[] = []
+  private popupTexts: BitmapText[] = []
   private popupTextKeys: string[] = []
   private popupBigKeys: boolean[] = []
   private popupColorKeys: string[] = []
-  private popupFree: Text[] = []
+  private popupFree: BitmapText[] = []
   private shotSprites: BubbleVisual[]
   private cannon: CannonContainer
   private debugLayout: Graphics | null = DEBUG_LAYOUT ? new Graphics() : null
@@ -214,6 +206,30 @@ export class SceneLayers {
   private boardSyncGeneration = 0
   private readonly boardSeen = new Map<number, number>()
   private currentBaseScale = 1
+  private lastView: GameView | null = null
+  private readonly textures: GameTextures
+  private readonly powerUpToast = new Container({ label: "PowerUpToast" })
+  private readonly powerUpToastBg = new Graphics({ label: "PowerUpToastBg" })
+  private readonly powerUpToastIcon = new Sprite({ label: "PowerUpToastIcon" })
+  private readonly powerUpToastText = new Text({
+    text: "",
+    style: {
+      fontFamily: GAME_FONT_STACK,
+      fontSize: 11,
+      fontWeight: "700",
+      fill: "#ffffff",
+      dropShadow: {
+        color: LEADERBOARD_PALETTE.dark,
+        alpha: 0.3,
+        blur: 2,
+        distance: 1,
+        angle: Math.PI / 2,
+      },
+    },
+    anchor: { x: 0, y: 0.5 },
+  })
+  private powerUpToastTimer = 0
+  private readonly shockwaveGraphics = new Graphics({ label: "Shockwaves" })
 
   constructor(
     parent: Container,
@@ -229,6 +245,7 @@ export class SceneLayers {
     onPowerUp: (id: PowerUpId) => void,
     onSwapNext?: () => void,
   ) {
+    this.textures = t
     this.bg = new Sprite({ label: "Background" })
     this.bg.anchor.set(0.5)
     this.dangerLine = new Sprite({ label: "DangerLine" })
@@ -266,9 +283,22 @@ export class SceneLayers {
       root.eventMode = "static"
       root.cursor = "pointer"
       root.on("pointerdown", consumePointerDown)
-      root.on("pointertap", () => onPowerUp(iconName))
+      root.on("pointertap", () => {
+        onPowerUp(iconName)
+        this.showPowerUpToast(iconName)
+      })
+      root.on("pointerover", () => {
+        this.showPowerUpToast(iconName, true)
+      })
       this.powerUpButtons.push({ root, bg, icon })
     }
+    this.powerUpToast.addChild(
+      this.powerUpToastBg,
+      this.powerUpToastIcon,
+      this.powerUpToastText,
+    )
+    this.powerUpToast.visible = false
+    this.fxLayer.addChild(this.powerUpToast)
     this.boardPool = new BubblePool(this.boardLayer, t)
     this.popPool = new BubblePool(this.fxLayer, t)
     this.dropPool = new BubblePool(this.fxLayer, t)
@@ -282,9 +312,9 @@ export class SceneLayers {
       this.popPool.prewarm(boardPoolCapacity)
       this.dotPool.prewarm(38, t.trajDot)
       for (let i = 0; i < 12; i++) {
-        const popup = new Text({
+        const popup = new BitmapText({
           text: "",
-          style: popupStyle(false, "#ffffff"),
+          style: { fontFamily: "PopupFont", fontSize: 20 },
           anchor: { x: 0.5, y: 0.5 },
         })
         popup.visible = false
@@ -292,6 +322,7 @@ export class SceneLayers {
         this.popupFree.push(popup)
       }
     })
+    this.fxLayer.addChild(this.shockwaveGraphics)
     this.particleLayer = new GameplayParticleLayer(this.fxLayer, t)
     this.animations = new GameplayAnimations(
       this.fxLayer,
@@ -398,6 +429,7 @@ export class SceneLayers {
   }
 
   sync(v: GameView, t: GameTextures) {
+    this.lastView = v
     this.currentFx = v.fx
     this.currentFever = v.feverActive
     const l = v.layout
@@ -412,11 +444,13 @@ export class SceneLayers {
     this.animations.startPendingLandings()
     this.updateBoardMotion(v)
     this.particleLayer.sync(v.fx.parts, v.fx.trails)
+    this.syncShockwaves(v)
     this.syncPopups(v)
     this.syncShots(v, t, baseScale)
     this.syncTraj(v, t)
     this.syncDanger(v, t)
     this.syncPowerUps(v)
+    this.syncPowerUpToast(v)
   }
 
   private claimAnimationBubble(
@@ -513,6 +547,79 @@ export class SceneLayers {
     }
   }
 
+  private showPowerUpToast(id: PowerUpId, isHover = false) {
+    if (!this.lastView) return
+    const status = this.lastView.powerUps.find((p) => p.id === id)
+    let message = ""
+    if (isHover && (!status || !status.armed)) {
+      if (id === "rows3")
+        message = `${i18n.t("powerups.rows3_title")}: ${i18n.t("powerups.rows3_desc")}`
+      else if (id === "bomb")
+        message = `${i18n.t("powerups.bomb_title")}: ${i18n.t("powerups.bomb_desc")}`
+      else if (id === "rainbow")
+        message = `${i18n.t("powerups.rainbow_title")}: ${i18n.t("powerups.rainbow_desc")}`
+      else if (id === "lightning")
+        message = `${i18n.t("powerups.lightning_title")}: ${i18n.t("powerups.lightning_desc")}`
+    } else if (status?.armed) {
+      if (id === "rows3")
+        message = `${i18n.t("powerups.rows3_title")}: ${i18n.t("powerups.rows3_desc")}`
+      else if (id === "bomb")
+        message = `${i18n.t("powerups.bomb_title")}: ${i18n.t("powerups.bomb_desc")}`
+      else if (id === "rainbow")
+        message = `${i18n.t("powerups.rainbow_title")}: ${i18n.t("powerups.rainbow_desc")}`
+      else if (id === "lightning")
+        message = `${i18n.t("powerups.lightning_title")}: ${i18n.t("powerups.lightning_desc")}`
+    } else if (status?.available) {
+      message = i18n.t("powerups.deactivated", "Đã hủy bổ trợ")
+    } else {
+      message = i18n.t("powerups.used", "Đã hết lượt dùng")
+    }
+
+    this.powerUpToastText.text = message
+    this.powerUpToastIcon.texture = this.textures.icons[id]
+    this.powerUpToastIcon.width = 15
+    this.powerUpToastIcon.height = 15
+    this.powerUpToastIcon.anchor.set(0.5)
+    this.powerUpToastIcon.tint = status?.armed ? 0xffdf65 : 0xffffff
+
+    const textWidth = this.powerUpToastText.width
+    const totalW = textWidth + 36
+    const totalH = 26
+    this.powerUpToastBg
+      .clear()
+      .roundRect(-totalW / 2, -totalH / 2, totalW, totalH, totalH / 2)
+      .fill({ color: 0x1f0b48, alpha: 0.94 })
+      .stroke({
+        color: status?.armed ? 0xffdf65 : LEADERBOARD_PALETTE.border,
+        alpha: 0.85,
+        width: 1.2,
+      })
+
+    this.powerUpToastIcon.position.set(-totalW / 2 + 14, 0)
+    this.powerUpToastText.position.set(-totalW / 2 + 25, 0)
+
+    const l = this.lastView.layout
+    this.powerUpToast.position.set(l.SHOOTER_X, l.SHOOTER_Y - 74)
+    this.powerUpToast.alpha = 1
+    this.powerUpToast.visible = true
+    this.powerUpToastTimer = 2.4
+  }
+
+  private syncPowerUpToast(v: GameView) {
+    if (this.powerUpToastTimer > 0) {
+      this.powerUpToastTimer -= 0.016
+      if (v.phase === "VOLLEY_FLYING" || v.phase === "RESOLVE_VOLLEY") {
+        this.powerUpToastTimer = Math.min(this.powerUpToastTimer, 0.3)
+      }
+      if (this.powerUpToastTimer < 0.4) {
+        this.powerUpToast.alpha = Math.max(0, this.powerUpToastTimer / 0.4)
+      }
+      if (this.powerUpToastTimer <= 0) {
+        this.powerUpToast.visible = false
+      }
+    }
+  }
+
   private drawPowerUp(
     visual: typeof this.powerUpButtons[number],
     status: PowerUpStatus,
@@ -529,12 +636,12 @@ export class SceneLayers {
         alpha: 0.98,
       })
       .stroke({
-        color: armed ? LEADERBOARD_PALETTE.white : LEADERBOARD_PALETTE.white,
-        alpha: armed ? 0.95 : 0.8,
-        width: armed ? 2 : 1.5,
+        color: armed ? 0xffdf65 : LEADERBOARD_PALETTE.white,
+        alpha: armed ? 0.98 : 0.8,
+        width: armed ? 2.5 : 1.5,
       })
     visual.icon.tint = armed
-      ? LEADERBOARD_PALETTE.white
+      ? 0xffdf65
       : LEADERBOARD_PALETTE.purple
   }
 
@@ -608,14 +715,40 @@ export class SceneLayers {
     }
   }
 
+  private syncShockwaves(v: GameView) {
+    this.shockwaveGraphics.clear()
+    const list = v.fx.shockwaves
+    if (!list || !list.length) return
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i]
+      if (s.alpha <= 0) continue
+      const strokeW = Math.max(2, (1 - s.radius / s.maxRadius) * 12)
+      this.shockwaveGraphics
+        .circle(s.x, s.y, s.radius)
+        .stroke({
+          color: s.color,
+          width: strokeW,
+          alpha: s.alpha * 0.95,
+        })
+      if (s.radius < s.maxRadius * 0.6) {
+        this.shockwaveGraphics
+          .circle(s.x, s.y, s.radius * 0.55)
+          .fill({
+            color: 0xffffff,
+            alpha: s.alpha * 0.55,
+          })
+      }
+    }
+  }
+
   private syncPopups(v: GameView) {
     const popups = v.fx.popups
     while (this.popupTexts.length < popups.length) {
       const tx =
         this.popupFree.pop() ??
-        new Text({
+        new BitmapText({
           text: "",
-          style: popupStyle(false, "#ffffff"),
+          style: { fontFamily: "PopupFont", fontSize: 20 },
           anchor: { x: 0.5, y: 0.5 },
         })
       this.fxLayer.addChild(tx)
@@ -644,7 +777,8 @@ export class SceneLayers {
         this.popupBigKeys[i] = p.big
         this.popupColorKeys[i] = p.color
         tx.text = p.text
-        tx.style = popupStyle(p.big, p.color)
+        tx.style.fontSize = p.big ? 34 : 20
+        tx.tint = p.color
         tx.visible = true
       }
       tx.position.set(p.x, p.y)

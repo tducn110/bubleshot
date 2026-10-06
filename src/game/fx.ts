@@ -5,11 +5,12 @@ import type {
   MatchAnimationCommand,
   Particle,
   Popup,
+  Shockwave,
   Trail,
   VisualBubble,
 } from "./types"
 
-const PARTICLE_CAPACITY = 192
+const PARTICLE_CAPACITY = 320
 const TRAIL_CAPACITY = 28
 const POPUP_CAPACITY = 12
 
@@ -30,9 +31,11 @@ export class Fx {
   readonly parts: Particle[] = []
   readonly trails: Trail[] = []
   readonly popups: Popup[] = []
+  readonly shockwaves: Shockwave[] = []
   private readonly partFree: Particle[] = []
   private readonly trailFree: Trail[] = []
   private readonly popupFree: Popup[] = []
+  private readonly shockwaveFree: Shockwave[] = []
   private readonly boardShiftState: BoardShift = { t: 0, duration: 0.22 }
   private nextCommandId = 1
   commandEpoch = 0
@@ -40,6 +43,7 @@ export class Fx {
   readonly comboA = { v: 0, alpha: 0, scale: 1, x: 0, y: 0 }
   boardShift: BoardShift | null = null
   shakeT = 0
+  shakeIntensity = 14
   csx = 0
   csy = 0
   pulse = 0
@@ -75,6 +79,17 @@ export class Fx {
         big: false,
         color: "#ffffff",
       })
+    for (let i = 0; i < 8; i++)
+      this.shockwaveFree.push({
+        x: 0,
+        y: 0,
+        radius: 0,
+        maxRadius: 100,
+        life: 0,
+        maxLife: 0.35,
+        color: "#FF9418",
+        alpha: 0,
+      })
   }
 
   clear() {
@@ -83,6 +98,8 @@ export class Fx {
     while (this.parts.length) this.partFree.push(this.parts.pop()!)
     while (this.trails.length) this.trailFree.push(this.trails.pop()!)
     while (this.popups.length) this.popupFree.push(this.popups.pop()!)
+    while (this.shockwaves.length)
+      this.shockwaveFree.push(this.shockwaves.pop()!)
     this.comboA.v = 0
     this.comboA.alpha = 0
     this.comboA.scale = 1
@@ -90,6 +107,7 @@ export class Fx {
     this.comboA.y = 0
     this.boardShift = null
     this.shakeT = 0
+    this.shakeIntensity = 14
     this.csx = 0
     this.csy = 0
     this.pulse = 0
@@ -194,18 +212,32 @@ export class Fx {
   step(dt: number) {
     if (this.shakeT > 0) {
       this.shakeT -= dt
-      const intensity = this.shakeT * 8
-      this.csx = (Math.random() - 0.5) * intensity
-      this.csy = (Math.random() - 0.5) * intensity
+      const ratio = Math.min(1, this.shakeT / 0.35)
+      const currentIntensity = ratio * this.shakeIntensity
+      this.csx = (Math.random() - 0.5) * 2 * currentIntensity
+      this.csy = (Math.random() - 0.5) * 2 * currentIntensity
     } else {
       this.csx = 0
       this.csy = 0
+      this.shakeIntensity = 14
     }
     this.pulse += dt * 2.8
     if (this.comboA.alpha > 0) {
       this.comboA.alpha -= dt * 1.4
       this.comboA.scale = Math.max(1, this.comboA.scale - dt * 4)
       this.comboA.y -= dt * 18
+    }
+    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+      const sw = this.shockwaves[i]
+      sw.life += dt
+      const progress = sw.life / sw.maxLife
+      if (progress >= 1) {
+        this.shockwaveFree.push(swapRemove(this.shockwaves, i))
+      } else {
+        const ease = 1 - Math.pow(1 - progress, 3)
+        sw.radius = sw.maxRadius * ease
+        sw.alpha = Math.max(0, 1 - progress)
+      }
     }
     for (let i = this.parts.length - 1; i >= 0; i--) {
       const p = this.parts[i]
@@ -235,8 +267,131 @@ export class Fx {
       )
   }
 
-  shake(dur: number) {
+  shake(dur: number, intensity = 14) {
     this.shakeT = Math.max(this.shakeT, dur)
+    this.shakeIntensity = Math.max(this.shakeIntensity, intensity)
+  }
+
+  spawnShockwave(
+    x: number,
+    y: number,
+    maxRadius = 150,
+    duration = 0.4,
+    color = "#FF9418",
+  ) {
+    let sw = this.shockwaveFree.pop()
+    if (!sw) sw = swapRemove(this.shockwaves, 0)
+    sw.x = x
+    sw.y = y
+    sw.radius = 8
+    sw.maxRadius = maxRadius
+    sw.life = 0
+    sw.maxLife = duration
+    sw.color = color
+    sw.alpha = 1
+    this.shockwaves.push(sw)
+  }
+
+  /** Spawns a massive, high-impact arcade bomb explosion with shockwaves, fiery shrapnel, and heavy shake. */
+  spawnBombExplosion(actionId: number, x: number, y: number) {
+    this.pushCommand({
+      id: this.nextCommandId++,
+      actionId,
+      kind: "impact",
+      x,
+      y,
+      color: "#FF5400",
+      delay: 0,
+      duration: 0.12,
+    })
+
+    // Heavy concussive screen shake
+    this.shake(0.6, 26)
+
+    // Expanding shockwave rings (outer blast wave + bright inner wave)
+    this.spawnShockwave(x, y, 175, 0.45, "#FF6B00")
+    this.spawnShockwave(x, y, 110, 0.3, "#FFE04B")
+
+    // Fiery blast particle burst
+    const blastColors = [
+      "#FFFFFF", // white-hot center
+      "#FFF176", // electric gold spark
+      "#FFD54F", // bright yellow
+      "#FF9418", // fiery orange
+      "#FF3D00", // blast red
+      "#D00000", // crimson ember
+      "#666666", // smoke puff
+    ]
+
+    for (let i = 0; i < 50; i++) {
+      const a = (Math.PI * 2 * i) / 50 + (Math.random() - 0.5) * 0.4
+      const speed = 90 + Math.random() * 400
+      const color = blastColors[Math.floor(Math.random() * blastColors.length)]
+      const radius = 3 + Math.random() * 7
+      const maxLife = 0.32 + Math.random() * 0.38
+      this.acquireParticle(
+        x,
+        y,
+        Math.cos(a) * speed,
+        Math.sin(a) * speed - 30,
+        color,
+        1,
+        radius,
+        maxLife,
+      )
+    }
+
+    // Huge concussive "BOOM!" popup
+    this.spawnPopup(x, y - 28, "BOOM!", true, "#FF3D00")
+  }
+
+  spawnLightningBlast(actionId: number, rowY: number, leftX: number, rightX: number) {
+    const centerX = (leftX + rightX) / 2
+    this.pushCommand({
+      id: this.nextCommandId++,
+      actionId,
+      kind: "impact",
+      x: centerX,
+      y: rowY,
+      color: "#00E5FF",
+      delay: 0,
+      duration: 0.15,
+    })
+
+    // Electric screen shake
+    this.shake(0.4, 18)
+
+    // Electric sparks across the entire row
+    const electricColors = [
+      "#FFFFFF",
+      "#00E5FF",
+      "#76FF03",
+      "#FFFF00",
+      "#E040FB",
+    ]
+    const count = 42
+    for (let i = 0; i < count; i++) {
+      const px = leftX + ((rightX - leftX) * i) / count + (Math.random() - 0.5) * 16
+      const py = rowY + (Math.random() - 0.5) * 16
+      const a = (Math.random() - 0.5) * Math.PI * 2
+      const speed = 70 + Math.random() * 260
+      const color = electricColors[Math.floor(Math.random() * electricColors.length)]
+      this.acquireParticle(
+        px,
+        py,
+        Math.cos(a) * speed,
+        Math.sin(a) * speed,
+        color,
+        1,
+        2.5 + Math.random() * 4,
+        0.25 + Math.random() * 0.25,
+      )
+    }
+
+    // Wide horizontal shockwave and electric popup
+    this.spawnShockwave(centerX, rowY, 220, 0.35, "#00E5FF")
+    this.spawnShockwave(centerX, rowY, 140, 0.25, "#FFFF00")
+    this.spawnPopup(centerX, rowY - 24, "ZAP!", true, "#00E5FF")
   }
 
   startBoardShift(duration = 0.22) {
